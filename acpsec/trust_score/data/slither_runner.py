@@ -5,12 +5,20 @@ list of SlitherFinding objects.  Informational-impact detectors are dropped
 — only High, Medium, and Low findings are returned.
 
 Injectable `_subprocess_run` callable signature:
-    (cmd: list[str]) -> tuple[returncode: int, stdout: str, stderr: str]
+    (cmd: list[str], env: dict[str, str] | None)
+        -> tuple[returncode: int, stdout: str, stderr: str]
+``env`` holds only the extra variables for the child (overlaid on the parent
+environment by the default runner).
+
+The Etherscan API key travels in the child environment as ``ETHERSCAN_API_KEY``
+(read by crytic-compile when no ``--etherscan-apikey`` flag is given), never on
+argv, which any local user can read via ``ps``.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -36,12 +44,17 @@ class SlitherFinding:
     description: str
 
 
-def _default_subprocess_run(cmd: list[str]) -> tuple[int, str, str]:
+def _default_subprocess_run(
+    cmd: list[str], env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
     # Run in a clean temp dir so crytic-compile's platform auto-detection does
     # not pick up a surrounding Hardhat/Foundry project and treat an address
     # target as a local file path.
+    child_env = {**os.environ, **env} if env else None
     with tempfile.TemporaryDirectory() as workdir:
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, cwd=workdir, env=child_env
+        )
     return result.returncode, result.stdout, result.stderr
 
 
@@ -49,7 +62,8 @@ class SlitherRunner:
     def __init__(
         self,
         executable: str = "slither",
-        _subprocess_run: Callable[[list[str]], tuple[int, str, str]] | None = None,
+        _subprocess_run: Callable[[list[str], dict[str, str] | None], tuple[int, str, str]]
+        | None = None,
     ) -> None:
         self._executable = executable
         self._run = _subprocess_run or _default_subprocess_run
@@ -74,11 +88,10 @@ class SlitherRunner:
         network: str | None = None,
     ) -> list[SlitherFinding]:
         cmd = [self._executable, self._resolve_target(target, network), "--json", "-"]
-        if api_key:
-            cmd += ["--etherscan-apikey", api_key]
+        env = {"ETHERSCAN_API_KEY": api_key} if api_key else None
 
         try:
-            returncode, stdout, stderr = self._run(cmd)
+            returncode, stdout, stderr = self._run(cmd, env)
         except FileNotFoundError as exc:
             raise SlitherNotAvailable(
                 f"Slither executable not found: {self._executable!r}. "
