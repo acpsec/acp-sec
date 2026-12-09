@@ -141,7 +141,8 @@ async function handleJob(job, sellerAddress) {
       console.log(`[job ${job.id}] delivered: ${deliverable.summary}`);
     } catch (err) {
       console.error(`[job ${job.id}] scan failed: ${err.message}`);
-      await job.respond(false, `acp-sec scan failed: ${err.message}`);
+      // Error text stays in the local log; the buyer only gets a fixed message.
+      await job.respond(false, "acp-sec scan failed (scan_failed). No deliverable was produced.");
     }
     return;
   }
