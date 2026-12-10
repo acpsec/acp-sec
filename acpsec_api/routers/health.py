@@ -4,10 +4,9 @@ Contract-identical port of the Flask liveness probe in dashboard/serve.py.
 Used by Railway healthchecks and uptime monitors.
 
 Response (status 200):
-    {ok, service, acpsec_available, scanner_protected, scanner_configured,
-     leaderboard_configured}
+    {ok, service, acpsec_available, scanner_protected, scanner_configured}
 
-The `*_configured` booleans report whether a required prod secret is present
+`scanner_configured` reports whether the required prod secret is present
 (never the value) so an env-precondition smoke check can catch a missing var.
 `scanner_protected` uses the gate's own predicate (`scanner_mode()`): true only
 when the gate turns unauthenticated callers away — a token is enforced, or
@@ -16,8 +15,6 @@ production is failing closed for lack of one. The fail-closed case is why
 """
 
 from __future__ import annotations
-
-import os
 
 from fastapi import APIRouter
 
@@ -40,5 +37,4 @@ async def health() -> dict[str, object]:
         "acpsec_available": bool(ACPSEC_AVAILABLE),
         "scanner_protected": scanner_mode() != "open",
         "scanner_configured": bool(scanner_token()),
-        "leaderboard_configured": bool(os.environ.get("LEADERBOARD_PASSWORD")),
     }

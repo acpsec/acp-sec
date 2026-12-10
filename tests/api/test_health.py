@@ -3,8 +3,10 @@
 Contract (from dashboard/serve.py), deliberately EXTENDED 2026-07-30 with a
 prod-precondition boolean for the env smoke check (open-item #7 follow-up):
     {ok: bool, service: str, acpsec_available: bool,
-     scanner_protected: bool, scanner_configured: bool,
-     leaderboard_configured: bool}
+     scanner_protected: bool, scanner_configured: bool}
+
+``leaderboard_configured`` was dropped with the leaderboard login (2026-12):
+LEADERBOARD_PASSWORD no longer guards anything.
 
 ``scanner_protected`` = the scanner gate turns away unauthenticated callers
 (token enforced, or production failing closed). ``scanner_configured`` = a
@@ -22,11 +24,9 @@ import pytest
 
 def test_health_returns_expected_shape(fastapi_client, monkeypatch) -> None:
     # Golden values frozen from the FastAPI response while the Flask parity test
-    # (test_health_parity_with_flask) still passed — see PR A1. Extended with
-    # leaderboard_configured (secret-presence boolean, same idiom as
-    # scanner_protected): both default False with the vars unset.
+    # (test_health_parity_with_flask) still passed — see PR A1. The presence
+    # flags default False with SCANNER_TOKEN unset.
     monkeypatch.delenv("SCANNER_TOKEN", raising=False)
-    monkeypatch.delenv("LEADERBOARD_PASSWORD", raising=False)
     resp = fastapi_client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json() == {
@@ -35,16 +35,13 @@ def test_health_returns_expected_shape(fastapi_client, monkeypatch) -> None:
         "acpsec_available": True,
         "scanner_protected": False,
         "scanner_configured": False,
-        "leaderboard_configured": False,
     }
 
     # Each presence flag is computed per-request from its env var.
     monkeypatch.setenv("SCANNER_TOKEN", "sekret")
-    monkeypatch.setenv("LEADERBOARD_PASSWORD", "pw")
     body = fastapi_client.get("/api/health").json()
     assert body["scanner_protected"] is True
     assert body["scanner_configured"] is True
-    assert body["leaderboard_configured"] is True
 
 
 def test_health_blank_scanner_token_not_protected(fastapi_client, monkeypatch) -> None:

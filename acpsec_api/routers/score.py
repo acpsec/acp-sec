@@ -8,8 +8,8 @@
 
 Per-visitor (deliberate deviation from the Flask original's single global
 slot): each visitor's score lives in its own slot of ``SessionScoreStore``,
-bound to a server-minted HttpOnly ``score_session`` cookie (same SameSite /
-Secure policy as ``lb_session``). A cookie value the server did not mint is
+bound to a server-minted HttpOnly ``score_session`` cookie (SameSite / Secure
+from ``acpsec_api.sessions``). A cookie value the server did not mint is
 never adopted — the caller simply gets a fresh session. GET and DELETE never
 mint one. Response bodies are unchanged.
 """
@@ -27,6 +27,7 @@ from acpsec_api.fallback_catalogue import ASF_CONTROLS_DEFAULT, FALLBACK_CHECKS
 from acpsec_api.scoring import auto_normalise, compute_manual_score
 from acpsec_api.sessions import cookie_samesite, cookie_secure
 from acpsec_api.store import SESSION_TTL_SECONDS, SessionScoreStore
+from acpsec_api.url_hygiene import scrub_scan_result
 from acpsec_api.utils import is_json_request
 
 # When acpsec is present it is the single source of truth for the check list.
@@ -42,6 +43,7 @@ def _save_for_visitor(
     request: Request, store: SessionScoreStore, data: dict[str, Any]
 ) -> JSONResponse:
     """Store ``data`` in the caller's own slot, minting a session if needed."""
+    scrub_scan_result(data)  # uploads can carry credentialed URLs
     resp = JSONResponse({"ok": True, "data": data})
     sid = request.cookies.get(SCORE_SESSION_COOKIE)
     if not (sid and store.set(sid, data)):
