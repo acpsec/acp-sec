@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from acpsec_api.concurrency import slot
+from acpsec_api.errors import log_detail
 from acpsec_api.deps import (
     get_leaderboard_store,
     get_profile_scraper,
@@ -170,7 +171,8 @@ def _scan_batch(
         try:
             scan = scrub_scan_result(engine.analyze_agent(url, username, scan_mode=scan_mode))
         except Exception as exc:  # noqa: BLE001
-            results.append({"username": username, "ok": False, "error": scrub_urls_in_text(str(exc))})
+            log_detail(f"bulk scan {username}", exc)
+            results.append({"username": username, "ok": False, "error": "scan failed"})
             continue
 
         if scan.get("ok") and scan.get("data"):

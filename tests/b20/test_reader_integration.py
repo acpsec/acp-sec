@@ -319,15 +319,18 @@ def test_transient_429s_then_success_yields_fully_rated_scan():
 # provider string verbatim — so the person scanning sees WHY, not just a silent
 # unrated. read_diagnostics is additive and empty on a clean scan.
 # --------------------------------------------------------------------------
-def test_range_cap_reads_surface_read_diagnostics_verbatim():
+def test_range_cap_reads_surface_read_diagnostics(caplog):
     # Cap getLogs so hard even the chunk windows fail → role + announcement reads
-    # are honestly unrated, and the scan explains why in the provider's own words.
+    # are honestly unrated, and the scan says it was a provider range cap. The
+    # provider's own words go to the server log, not to the client.
     f = _good_asset().set_max_getlogs_range(0)
-    d = assess(R.read_token(ASSET, 84532, rpc=f)).to_dict()
+    with caplog.at_level("WARNING", logger="acpsec_api"):
+        d = assess(R.read_token(ASSET, 84532, rpc=f)).to_dict()
     diag = d["read_diagnostics"]
     assert set(diag) >= {"issuer_authority", "transfer_policy", "origin_transparency"}
     assert "range cap" in diag["issuer_authority"].lower()
-    assert "10 block range" in diag["issuer_authority"]      # verbatim provider words
+    assert "10 block range" not in diag["issuer_authority"]  # provider words: log only
+    assert "10 block range" in caplog.text
     assert "supply_integrity" not in diag                    # supply read succeeded
 
 

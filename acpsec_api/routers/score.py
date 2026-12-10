@@ -24,7 +24,8 @@ from fastapi.responses import JSONResponse
 from acpsec_api.availability import ACPSEC_AVAILABLE
 from acpsec_api.deps import get_score_store
 from acpsec_api.fallback_catalogue import ASF_CONTROLS_DEFAULT, FALLBACK_CHECKS
-from acpsec_api.scoring import auto_normalise, compute_manual_score
+from acpsec_api.errors import log_detail
+from acpsec_api.scoring import UnrecognisedFormat, auto_normalise, compute_manual_score
 from acpsec_api.sessions import cookie_samesite, cookie_secure
 from acpsec_api.store import SESSION_TTL_SECONDS, SessionScoreStore
 from acpsec_api.url_hygiene import scrub_scan_result
@@ -83,9 +84,15 @@ async def post_score(
         )
     try:
         payload = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "Request body is not valid JSON."}, status_code=400)
+    try:
         normalised = auto_normalise(payload)
-    except (ValueError, KeyError) as exc:
+    except UnrecognisedFormat as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        log_detail("score upload", exc)
+        return JSONResponse({"error": "Malformed acpsec report JSON."}, status_code=400)
     return _save_for_visitor(request, store, normalised)
 
 

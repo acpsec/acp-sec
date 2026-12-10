@@ -19,6 +19,8 @@ import re
 import time
 from typing import Optional
 
+from acpsec_api.errors import log_detail
+
 from . import constants as C
 from .models import (
     AnnouncementEvidence,
@@ -441,27 +443,47 @@ def role_holders(rpc, token: str, role: str, chain_id: int, from_block: int = 0)
     return holders
 
 
+def _public_rpc_error(err: str) -> str:
+    """Client-safe class of an ``RpcClient.last_error`` — provider messages and
+    exception text stay in the server log (they can carry hosts, keys, internals)."""
+    if err.startswith("http error: "):
+        code = err.split()[2] if len(err.split()) > 2 else "?"
+        return "rate limited (HTTP 429)" if code == "429" else f"HTTP {code}"
+    if err.startswith("rpc error"):
+        return "RPC error"
+    if err.startswith("malformed"):
+        return "malformed RPC response"
+    if "timed out" in err.lower() or err.startswith("TimeoutError"):
+        return "timed out"
+    return "RPC unreachable"
+
+
 def _range_cap_reason(rpc, what: str) -> Optional[str]:
     """A human diagnostic if the last aggregated getLogs was rejected by a provider
     range/size cap, else None. Read IMMEDIATELY after the failing aggregation (before
-    any later RPC overwrites ``last_error_kind``). Carries the provider string
-    verbatim so the limit is diagnosable from the scan, not the provider dashboard.
+    any later RPC overwrites ``last_error_kind``). The provider's own wording goes to
+    the server log, not the scan.
     """
     if getattr(rpc, "last_error_kind", None) != RANGE_CAP_KIND:
         return None
-    return f"{what} unavailable: provider getLogs range cap. {getattr(rpc, 'last_error', None)}"
+    log_detail(f"b20 {what}: provider range cap", getattr(rpc, "last_error", None))
+    return f"{what} unavailable: provider getLogs range cap."
 
 
 def _read_fail_reason(rpc, what: str) -> Optional[str]:
-    """Human reason an aggregated getLogs failed: the provider range-cap string when it
-    was a classified range cap, else the VERBATIM ``last_error`` (timeout / 429 / etc.).
-    Never discards the reason — the caller records it so the scan SAYS why the read
-    failed instead of the generic Layer-B "no read diagnostic recorded" (NVDAc gap)."""
+    """Human reason an aggregated getLogs failed: a classified range cap, else the
+    coarse class of ``last_error`` (timeout / 429 / RPC error / unreachable). Never
+    discards the reason — the caller records it so the scan SAYS why the read failed
+    instead of the generic Layer-B "no read diagnostic recorded" (NVDAc gap). The
+    verbatim error is logged (redacted) for operators."""
     cap = _range_cap_reason(rpc, what)
     if cap:
         return cap
     err = getattr(rpc, "last_error", None)
-    return f"{what} failed: {err}" if err else f"{what} unavailable (no data from RPC)"
+    if not err:
+        return f"{what} unavailable (no data from RPC)"
+    log_detail(f"b20 {what}", err)
+    return f"{what} failed: {_public_rpc_error(err)}"
 
 
 def role_holders_all(

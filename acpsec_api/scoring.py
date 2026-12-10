@@ -128,13 +128,17 @@ def normalise_asf(data: dict) -> dict:
     }
 
 
+class UnrecognisedFormat(ValueError):
+    """The upload is neither acpsec output nor dashboard-native JSON (message is client-safe)."""
+
+
 def auto_normalise(data: dict) -> dict:
     """Detect format and normalise to the dashboard wire format."""
     if "dimensions" in data:
         return normalise_acpsec(data)
     if "controls" in data:
         return normalise_asf(data)
-    raise ValueError(
+    raise UnrecognisedFormat(
         "Unrecognised JSON format. "
         "Expected 'dimensions' (acpsec output) or 'controls' (dashboard native) key."
     )

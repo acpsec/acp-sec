@@ -24,6 +24,7 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+from acpsec_api.errors import failure_class, log_detail
 from acpsec_api.net_guard import BlockedDestination, guarded_get
 
 # ---------------------------------------------------------------------------
@@ -275,9 +276,11 @@ def _fetch_website(url: str) -> tuple[requests.Response | None,
         except BlockedDestination as exc:
             return None, None, f"Blocked by outbound fetch policy: {exc}"
         except Exception as exc:
-            return None, None, str(exc)
+            log_detail("scanner fetch (TLS retry)", exc)
+            return None, None, f"Could not reach the site ({failure_class(exc)})"
     except Exception as exc:
-        return None, None, str(exc)
+        log_detail("scanner fetch", exc)
+        return None, None, f"Could not reach the site ({failure_class(exc)})"
 
 
 def _is_login_wall(resp: requests.Response, soup: BeautifulSoup) -> bool:
@@ -342,13 +345,13 @@ def _suggest_alt_url(url: str) -> str | None:
 
 
 def _normalize_to_root(url: str) -> str:
-    """Strip path/query/fragment, return scheme://host/."""
+    """Strip userinfo/path/query/fragment, return scheme://host[:port]/."""
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
     p = urllib.parse.urlparse(url)
     if not p.netloc:
         return url
-    return f"{p.scheme}://{p.netloc}/"
+    return f"{p.scheme}://{p.netloc.rsplit('@', 1)[-1]}/"
 
 
 # ---------------------------------------------------------------------------
@@ -2443,10 +2446,11 @@ def analyze_agent(url: str, agent_name: str = "", scan_mode: str = "root") -> di
             score_after_parent  = sum(c["score"] for c in controls)
             parent_contribution = round(score_after_parent - score_before_parent, 1)
         except Exception as exc:
+            log_detail("parent-domain probe", exc)
             parent_data = {
                 "domain":    parent_domain,
                 "reachable": False,
-                "error":     str(exc),
+                "error":     "parent-domain probe failed",
                 "self_probe": is_self_probe,
             }
 

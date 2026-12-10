@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from acpsec_api.b20.engine import assess
 from acpsec_api.concurrency import slot
+from acpsec_api.errors import log_detail
 from acpsec_api.rate_limit import rate_limited
 from acpsec_api.b20.preflight import preflight
 from acpsec_api.b20.reader import B20Unavailable, read_token
@@ -78,6 +79,19 @@ def _error(status: int, error: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": error, "detail": detail})
 
 
+def _rpc_unavailable(chain_id: int) -> JSONResponse:
+    # The exception (provider URL, host, key) is logged by the caller, never returned.
+    return _error(503, "rpc_unreachable", f"RPC for chain {chain_id} is unavailable.")
+
+
+def _rpc_never_answered(rpc) -> bool:
+    return getattr(rpc, "attempts", 0) > 0 and not getattr(rpc, "any_response", True)
+
+
+def _no_response(chain_id: int) -> JSONResponse:
+    return _error(503, "rpc_unreachable", f"chain {chain_id} RPC returned no response to any call.")
+
+
 @router.post("/api/b20/scan")
 def b20_scan(
     body: B20ScanRequest,
@@ -104,21 +118,21 @@ def b20_scan(
         try:
             rpc = rpc_factory(chain_id)
         except Exception as exc:  # noqa: BLE001
-            return _error(
-                503, "rpc_unreachable", f"cannot initialise RPC for chain {chain_id}: {exc}"
-            )
+            log_detail(f"b20 rpc init (chain {chain_id})", exc)
+            return _rpc_unavailable(chain_id)
 
-        # Definitive negative (not a B20 token / not initialized / feature off).
+        # Definitive negative (not a B20 token / not initialized / feature off) —
+        # unless the RPC never answered, in which case "not a B20" is unknown.
         try:
             inputs = read_fn(address, chain_id, rpc=rpc)
         except B20Unavailable as exc:
+            if _rpc_never_answered(rpc):
+                return _no_response(chain_id)
             return _error(400, "not_b20", str(exc))
 
         # Entirely unreachable (no response to any call) vs reachable-but-unrated.
-        if getattr(rpc, "attempts", 0) > 0 and not getattr(rpc, "any_response", True):
-            return _error(
-                503, "rpc_unreachable", f"chain {chain_id} RPC returned no response to any call."
-            )
+        if _rpc_never_answered(rpc):
+            return _no_response(chain_id)
 
         return scorer(inputs).to_dict()
 
@@ -154,9 +168,8 @@ def b20_preflight(
         try:
             rpc = rpc_factory(body.chain_id)
         except Exception as exc:  # noqa: BLE001
-            return _error(
-                503, "rpc_unreachable", f"cannot initialise RPC for chain {body.chain_id}: {exc}"
-            )
+            log_detail(f"b20 rpc init (chain {body.chain_id})", exc)
+            return _rpc_unavailable(body.chain_id)
 
         return preflight_fn(
             body.token, body.chain_id, body.from_addr, body.to, amount, rpc=rpc
