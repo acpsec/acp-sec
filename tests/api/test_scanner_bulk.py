@@ -168,7 +168,7 @@ def test_bulk_per_item_failure(scan_client, monkeypatch) -> None:
     assert "data" not in by_user["beta"]
 
     assert by_user["gamma"]["ok"] is False
-    assert by_user["gamma"]["error"] == "boom gamma"
+    assert by_user["gamma"]["error"] == "scan failed"  # exception text is logged, not returned
     assert "data" not in by_user["gamma"]
 
 

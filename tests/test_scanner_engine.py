@@ -545,3 +545,24 @@ def test_extract_token_info_no_token():
     assert ti["contract_address"] is None
     assert ti["all_tickers_found"] == []
     assert ti["detected_from"] is None
+
+
+def test_parent_probe_failure_is_reported_generically(stub_network, monkeypatch):
+    # The exception text (internal host, path, key) must not reach the result.
+    raw = "HTTPSConnectionPool(host='rpc.internal'): /app/data key=SEKRET-VALUE-123"
+
+    def boom(*_a, **_k):
+        raise RuntimeError(raw)
+
+    monkeypatch.setattr(scanner, "_resolve_parent", lambda url: "parent.example")
+    monkeypatch.setattr(scanner, "_build_parent_corpus", boom)
+    signals = _scan()["data"]["parent_signals"]
+    assert signals["reachable"] is False
+    assert signals["error"] == "parent-domain probe failed"
+
+
+def test_normalize_to_root_drops_userinfo():
+    # Defense in depth: the router already cleans URLs (#95), the engine must not
+    # put credentials back into the root URL it fetches and reports.
+    assert scanner._normalize_to_root("https://user:pw@site.example/deep?k=1#f") == "https://site.example/"
+    assert scanner._normalize_to_root("user:pw@site.example:8443/x") == "https://site.example:8443/"

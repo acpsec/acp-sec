@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from acpsec_api.deps import get_leaderboard_store, get_reports_dir
+from acpsec_api.errors import log_detail
 from acpsec_api.leaderboard_store import LeaderboardStore
 from acpsec_api.url_hygiene import scrub_scan_result
 
@@ -106,4 +107,5 @@ def get_report(
         data = scrub_scan_result(json.loads(path.read_text()))
         return {"ok": True, "data": data}
     except (OSError, ValueError) as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+        log_detail(f"report {safe_id}", exc)
+        return JSONResponse({"ok": False, "error": "report_unreadable"}, status_code=500)

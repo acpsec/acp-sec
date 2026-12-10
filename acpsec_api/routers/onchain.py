@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from acpsec_api.concurrency import slot
 from acpsec_api.deps import get_onchain_checker
+from acpsec_api.errors import log_detail
 from acpsec_api.rate_limit import rate_limited
 from acpsec_api.scanner_auth import require_scanner_access
 from acpsec_api.utils import is_json_request
@@ -63,4 +64,10 @@ async def onchain_check(
     rpc_url = os.environ.get("BASE_RPC_URL", "").strip() or None
     with slot("onchain"):  # blocking RPC: threadpool, capped
         result = await run_in_threadpool(checker, wallet, rpc_url=rpc_url)
+    # The engine's error is exception text (CLI-friendly); only its own
+    # invalid-wallet message is client-safe — anything else is logged, not returned.
+    err = result.get("error") if isinstance(result, dict) else None
+    if err and not str(err).startswith("invalid wallet address"):
+        log_detail("on-chain check", err)
+        result["error"] = "on-chain check failed (RPC unavailable)"
     return {"ok": True, "data": result}

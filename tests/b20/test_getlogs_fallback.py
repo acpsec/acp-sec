@@ -51,12 +51,14 @@ def test_getlogs_chunks_when_full_range_would_timeout():
     assert holders == [MINT_H]   # read via chunk walk despite the full-range timeout
 
 
-def test_read_roles_surfaces_verbatim_error_on_non_rangecap_failure():
+def test_read_roles_surfaces_a_reason_on_non_rangecap_failure():
     f = _good_asset()
     f.set_logs_fail(True)   # every getLogs fails, last_error_kind=None (non-range-cap)
     roles = R.read_roles(f, ASSET, 84532, from_block=0)
-    assert roles["read_error"] is not None
-    assert "getlogs failed" in roles["read_error"]   # verbatim reason, not generic fallback
+    # A classified reason, not the generic no-data fallback; the raw RPC text
+    # goes to the server log only (it can carry provider hosts/keys).
+    assert roles["read_error"] == "Role reads failed: RPC unreachable"
+    assert "getlogs failed" not in roles["read_error"]
 
 
 def test_range_cap_path_still_chunk_walks():

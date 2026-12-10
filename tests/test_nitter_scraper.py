@@ -70,7 +70,7 @@ def test_all_failed_fetch_status(monkeypatch):
     for entry in result["instance_errors"]:
         assert "instance" in entry
         assert "error" in entry
-        assert "timed out" in entry["error"]
+        assert entry["error"] == "connection failed"  # coarse class; raw text is logged
     assert result["source"] == "failed"
 
 

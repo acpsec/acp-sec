@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 try:
     from bs4 import BeautifulSoup
 
+    from acpsec_api.errors import failure_class, log_detail  # needs requests
     from acpsec_api.net_guard import guarded_get  # needs requests
 
     SCRAPER_AVAILABLE = True
@@ -162,9 +163,10 @@ def scrape_x_profile(username: str) -> dict[str, Any]:
             })
 
         except Exception as exc:
+            log_detail(f"nitter lookup via {instance}", exc)
             instance_errors.append({
                 "instance": instance,
-                "error":    f"{type(exc).__name__}: {exc}",
+                "error":    failure_class(exc),
             })
 
     # All instances exhausted — return empty scaffold for manual entry
