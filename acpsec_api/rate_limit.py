@@ -58,7 +58,6 @@ LIMITS = {
     "onchain_check": RateLimit(per_client=20, global_limit=120, window=60),
     "b20_scan": RateLimit(per_client=10, global_limit=60, window=60),
     "b20_preflight": RateLimit(per_client=30, global_limit=300, window=60),
-    "leaderboard_auth": RateLimit(per_client=10, global_limit=100, window=60),
 }
 
 

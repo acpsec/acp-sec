@@ -27,7 +27,7 @@ jobs:
           fail=""
           # scanner_configured: a fail-closed prod is scanner_protected even with
           # NO token, so only this flag still catches a missing SCANNER_TOKEN.
-          for key in acpsec_available scanner_protected scanner_configured leaderboard_configured; do
+          for key in acpsec_available scanner_protected scanner_configured; do
             v="$(printf '%s' "$body" | jq -r --arg k "$key" '.[$k]')"
             [ "$v" = "true" ] || fail="$fail $key=$v"
           done
@@ -55,7 +55,7 @@ jobs:
               "**Failing:**" + detail,
               "",
               "A required prod secret is likely missing/empty on api-prod — check " +
-                "`LEADERBOARD_PASSWORD`, `SCANNER_TOKEN` (values are never logged).",
+                "`SCANNER_TOKEN` (values are never logged).",
               "",
               `Run: ${runUrl}`,
             ].join("\n");

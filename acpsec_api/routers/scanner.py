@@ -34,6 +34,7 @@ from acpsec_api.leaderboard_store import LeaderboardStore
 from acpsec_api.rate_limit import rate_limited
 from acpsec_api.reports import write_report
 from acpsec_api.scanner_auth import require_scanner_access
+from acpsec_api.url_hygiene import clean_url, scrub_scan_result, scrub_urls_in_text
 from acpsec_api.utils import is_json_request
 
 router = APIRouter()
@@ -106,6 +107,8 @@ def _scan_and_persist(
     """Blocking part of /scan (runs in the threadpool): engine, display fields,
     best-effort writes. Returns the response body (or a 422 JSONResponse)."""
     result = engine.analyze_agent(url, agent_name or url, scan_mode=scan_mode)
+    # A redirect target can bring a query string back — clean before persisting or serving.
+    scrub_scan_result(result)
     if not result["ok"]:
         return JSONResponse(result, status_code=422)
     persisted = _persistable(result["data"], scan_mode)
@@ -165,9 +168,9 @@ def _scan_batch(
 
         url = _BULK_URL_TEMPLATE.format(username=username)
         try:
-            scan = engine.analyze_agent(url, username, scan_mode=scan_mode)
+            scan = scrub_scan_result(engine.analyze_agent(url, username, scan_mode=scan_mode))
         except Exception as exc:  # noqa: BLE001
-            results.append({"username": username, "ok": False, "error": str(exc)})
+            results.append({"username": username, "ok": False, "error": scrub_urls_in_text(str(exc))})
             continue
 
         if scan.get("ok") and scan.get("data"):
@@ -235,8 +238,9 @@ async def scanner_scan(
             {"error": "Content-Type must be application/json"}, status_code=415
         )
     payload    = await request.json()
-    url        = (payload.get("url") or "").strip()
-    agent_name = (payload.get("agent_name") or "").strip()
+    # Userinfo / query / fragment can carry credentials: never fetched, stored or echoed.
+    url        = clean_url(payload.get("url") or "")
+    agent_name = scrub_urls_in_text((payload.get("agent_name") or "").strip())
     username   = (payload.get("username")   or "").strip()
     scan_mode  = (payload.get("scan_mode")  or "root").strip().lower()
     # `scraped` is True only when the X profile was successfully fetched via

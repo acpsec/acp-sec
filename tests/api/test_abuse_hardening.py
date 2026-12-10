@@ -1,57 +1,17 @@
 """Abuse hardening across the API (audit follow-ups).
 
-- POST /api/leaderboard/auth is rate limited (password guessing)
-- leaderboard sessions are pruned and bounded
 - GET /api/report never writes (no directory creation on read)
 - request bodies are capped (413), with or without Content-Length
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-
 import pytest
 from fastapi.testclient import TestClient
 
 from acpsec_api.deps import get_reports_dir, get_score_store
 from acpsec_api.main import MAX_BODY_BYTES, app
-from acpsec_api.rate_limit import LIMITS, RATE_LIMITED_ERROR
-from acpsec_api.sessions import LbSessions
 from acpsec_api.store import SessionScoreStore
-
-
-def test_leaderboard_auth_is_rate_limited(fastapi_client, monkeypatch) -> None:
-    monkeypatch.setenv("LEADERBOARD_PASSWORD", "correct horse")
-    for _ in range(LIMITS["leaderboard_auth"].per_client):
-        assert fastapi_client.post("/api/leaderboard/auth", json={"password": "guess"}).status_code == 401
-    locked = fastapi_client.post("/api/leaderboard/auth", json={"password": "correct horse"})
-    assert locked.status_code == 429
-    assert locked.json() == {"ok": False, "error": RATE_LIMITED_ERROR}
-
-
-class _Clock:
-    def __init__(self) -> None:
-        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-    def __call__(self) -> datetime:
-        return self.now
-
-
-def test_lb_sessions_prune_expired_on_create() -> None:
-    clock = _Clock()
-    sessions = LbSessions(clock=clock)
-    old = [sessions.create() for _ in range(3)]
-    clock.now += timedelta(days=8)  # past the 7-day expiry
-    fresh = sessions.create()
-    assert len(sessions) == 1
-    assert sessions.valid(fresh) and not any(sessions.valid(t) for t in old)
-
-
-def test_lb_sessions_are_bounded() -> None:
-    sessions = LbSessions(max_sessions=2, clock=_Clock())
-    first, second, third = (sessions.create() for _ in range(3))
-    assert len(sessions) == 2
-    assert not sessions.valid(first) and sessions.valid(second) and sessions.valid(third)
 
 
 def test_report_get_is_read_only(tmp_path) -> None:

@@ -3,8 +3,8 @@
 Exposes providers consumed by routers via FastAPI's ``Depends``. Tests override
 these (``app.dependency_overrides``) to inject isolated, temp-backed instances.
 
-Process-wide singletons (``lru_cache``): the per-visitor score store, the
-leaderboard store and the leaderboard session store.
+Process-wide singletons (``lru_cache``): the per-visitor score store and the
+leaderboard store.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from typing import Any, Callable, Optional
 
 from acpsec_api.leaderboard_store import LeaderboardStore
 from acpsec_api.scanner_lookup import SCRAPER_AVAILABLE, scrape_x_profile
-from acpsec_api.sessions import LbSessions
 from acpsec_api.store import SessionScoreStore
 
 # Default reports directory (data/reports), holding the seeded report files
@@ -34,12 +33,6 @@ def get_score_store() -> SessionScoreStore:
 def get_leaderboard_store() -> LeaderboardStore:
     """Process-wide LeaderboardStore singleton (default disk-backed path)."""
     return LeaderboardStore()
-
-
-@lru_cache
-def get_lb_sessions() -> LbSessions:
-    """Process-wide leaderboard session store (in-memory, matches Flask)."""
-    return LbSessions()
 
 
 def get_reports_dir() -> Path:

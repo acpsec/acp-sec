@@ -1,11 +1,12 @@
 """Leaderboard router (Task 2.4).
 
-Contract-identical port of the leaderboard read/auth handlers in
+Contract-identical port of the leaderboard read handlers in
 dashboard/serve.py:
     GET  /api/leaderboard          open; sorted board with movement + rank
     GET  /api/report/{agent_id}    read-only full-scan report from REPORTS_DIR
-    POST /api/leaderboard/auth     password check → in-memory session cookie
-                                   (rate limited per client: 429)
+
+Both are public. The former POST /api/leaderboard/auth was removed: the
+session cookie it minted was never checked by any endpoint.
 
 Scanner-side writes (_upsert_leaderboard_entry / _save_report) are Task 2.5 —
 NOT ported here.
@@ -13,26 +14,17 @@ NOT ported here.
 
 from __future__ import annotations
 
-import hmac
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from acpsec_api.deps import get_lb_sessions, get_leaderboard_store, get_reports_dir
+from acpsec_api.deps import get_leaderboard_store, get_reports_dir
 from acpsec_api.leaderboard_store import LeaderboardStore
-from acpsec_api.rate_limit import rate_limited
-from acpsec_api.sessions import (
-    LB_SESSION_COOKIE,
-    LB_SESSION_MAX_AGE,
-    LbSessions,
-    cookie_samesite,
-    cookie_secure,
-)
+from acpsec_api.url_hygiene import scrub_scan_result
 
 router = APIRouter()
 
@@ -80,49 +72,6 @@ def get_leaderboard(
     }
 
 
-@router.post("/api/leaderboard/auth")
-async def leaderboard_auth(
-    request: Request,
-    _limit: None = Depends(rate_limited("leaderboard_auth")),  # bounds password guessing
-    sessions: LbSessions = Depends(get_lb_sessions),
-) -> Any:
-    """Validate the leaderboard password and issue a session cookie."""
-    password = os.environ.get("LEADERBOARD_PASSWORD", "")
-    if not password:
-        # No password set — leaderboard is open
-        return {"ok": True, "token": "open"}
-
-    try:
-        body = await request.json()
-    except (ValueError, TypeError):
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    given = body.get("password")
-    # Constant-time compare (as bytes — compare_digest rejects non-ASCII str;
-    # "surrogatepass" encodes any str, incl. lone surrogates from JSON escapes).
-    if not isinstance(given, str) or not hmac.compare_digest(
-        given.encode("utf-8", "surrogatepass"),
-        password.encode("utf-8", "surrogatepass"),
-    ):
-        return JSONResponse({"ok": False, "error": "Incorrect password"}, status_code=401)
-
-    token = sessions.create()
-    resp = JSONResponse({"ok": True})
-    # Task 2.8: cross-origin cookie flags (SameSite=None; Secure by default),
-    # env-overridable for local dev. See acpsec_api.sessions.cookie_* helpers.
-    resp.set_cookie(
-        LB_SESSION_COOKIE,
-        token,
-        max_age=LB_SESSION_MAX_AGE,
-        httponly=True,
-        samesite=cookie_samesite(),
-        secure=cookie_secure(),
-        path="/",
-    )
-    return resp
-
-
 @router.get("/api/report/{agent_id}")
 def get_report(
     agent_id: str, reports_dir: Path = Depends(get_reports_dir)
@@ -153,7 +102,8 @@ def get_report(
         )
 
     try:
-        data = json.loads(path.read_text())
+        # Reports saved before URL cleaning existed are cleaned on the way out too.
+        data = scrub_scan_result(json.loads(path.read_text()))
         return {"ok": True, "data": data}
     except (OSError, ValueError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
