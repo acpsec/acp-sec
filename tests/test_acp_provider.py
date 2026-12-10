@@ -168,3 +168,38 @@ def test_run_scan_missing_output(monkeypatch):
     monkeypatch.setattr(executor_mod.subprocess, "run", fake_run)
     with pytest.raises(ScanError, match="no output"):
         run_scan(SENTRY)
+
+
+# --- buyer-facing errors (v1 bridge + provider.mjs) ---------------------------
+
+_LEAKY = "trust-score exited with code 1: GET https://api.etherscan.io/v2/api?apikey=SEKRET-KEY-1 failed"
+
+
+def test_bridge_scan_failure_prints_only_a_code(monkeypatch, capsys):
+    from acpsec.acp_provider import __main__ as bridge
+
+    def failing_scan(*args, **kwargs):  # noqa: ARG001
+        raise ScanError(_LEAKY)
+
+    monkeypatch.setenv("BASESCAN_API_KEY", "SEKRET-KEY-1")
+    monkeypatch.setattr(bridge, "run_scan", failing_scan)
+    assert bridge.main([SENTRY]) == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"error": "scan_failed"}
+    assert "scan failed" in out.err
+    assert "SEKRET-KEY-1" not in out.err
+    assert "/v2/api" not in out.err
+
+
+def test_provider_mjs_never_sends_error_text_to_the_buyer():
+    source = (Path(__file__).parent.parent / "acpsec/acp_provider/provider.mjs").read_text()
+    respond_calls = [line for line in source.splitlines() if "job.respond(" in line]
+    assert respond_calls, "provider.mjs no longer calls job.respond — update this guard"
+    for line in respond_calls:
+        assert "err" not in line and "${" not in line and "+" not in line, line
+
+
+def test_redact_secrets_lives_in_the_acpsec_package():
+    from acpsec.redact import redact_secrets
+
+    assert "SEKRET-KEY-1" not in redact_secrets(_LEAKY, secrets=["SEKRET-KEY-1"])

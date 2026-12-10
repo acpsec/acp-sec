@@ -10,17 +10,21 @@ import pytest
 
 def _subprocess_for(returncode: int, stdout: str, stderr: str = ""):
     """Returns a subprocess callable that yields fixed (returncode, stdout, stderr)."""
-    def runner(cmd: list[str]) -> tuple[int, str, str]:
+    def runner(cmd: list[str], env: dict[str, str] | None = None) -> tuple[int, str, str]:
         return returncode, stdout, stderr
     return runner
 
 
 def _capturing_runner(returncode: int = 0, stdout: str = "", stderr: str = ""):
-    """Returns (runner, calls_list) — calls_list collects commands invoked."""
+    """Returns (runner, calls_list) — calls_list collects commands invoked;
+    ``runner.envs`` collects the extra environment passed with each call."""
     calls = []
-    def runner(cmd: list[str]) -> tuple[int, str, str]:
+    envs = []
+    def runner(cmd: list[str], env: dict[str, str] | None = None) -> tuple[int, str, str]:
         calls.append(cmd)
+        envs.append(env)
         return returncode, stdout, stderr
+    runner.envs = envs
     return runner, calls
 
 
@@ -139,7 +143,7 @@ class TestRunErrors:
 
     def test_slither_not_installed_raises_slither_not_available(self):
         from acpsec.trust_score.data.slither_runner import SlitherRunner, SlitherNotAvailable
-        def missing(_cmd):
+        def missing(_cmd, _env=None):
             raise FileNotFoundError("slither: not found")
         client = SlitherRunner(_subprocess_run=missing)
         with pytest.raises(SlitherNotAvailable):
@@ -164,12 +168,27 @@ class TestCommandConstruction:
         cmd = calls[0]
         assert "--json" in cmd or "-" in cmd
 
-    def test_etherscan_api_key_in_command_when_provided(self):
+    def test_etherscan_api_key_never_on_argv(self):
+        # argv is world-readable (`ps`), so the key must not appear in it in any form.
         from acpsec.trust_score.data.slither_runner import SlitherRunner
         runner, calls = _capturing_runner(0, _slither_json([]))
         SlitherRunner(_subprocess_run=runner).run("0xDEAD", api_key="MY_KEY")
         cmd = calls[0]
-        assert "MY_KEY" in cmd
+        assert not any("MY_KEY" in arg for arg in cmd)
+        assert "--etherscan-apikey" not in cmd
+
+    def test_etherscan_api_key_passed_via_env(self):
+        # crytic-compile reads ETHERSCAN_API_KEY when no --etherscan-apikey flag is given.
+        from acpsec.trust_score.data.slither_runner import SlitherRunner
+        runner, _ = _capturing_runner(0, _slither_json([]))
+        SlitherRunner(_subprocess_run=runner).run("0xDEAD", api_key="MY_KEY")
+        assert runner.envs[0] == {"ETHERSCAN_API_KEY": "MY_KEY"}
+
+    def test_no_env_override_when_no_api_key(self):
+        from acpsec.trust_score.data.slither_runner import SlitherRunner
+        runner, _ = _capturing_runner(0, _slither_json([]))
+        SlitherRunner(_subprocess_run=runner).run("0xDEAD")
+        assert not runner.envs[0]
 
     def test_no_api_key_flag_when_not_provided(self):
         from acpsec.trust_score.data.slither_runner import SlitherRunner
@@ -236,7 +255,7 @@ class TestCleanCwd:
             stdout = _slither_json([])
             stderr = ""
 
-        def fake_run(cmd, capture_output, text, cwd=None):
+        def fake_run(cmd, capture_output, text, cwd=None, env=None):
             captured["cwd"] = cwd
             return _Completed()
 
@@ -244,3 +263,23 @@ class TestCleanCwd:
         sr._default_subprocess_run(["slither", "0xDEAD", "--json", "-"])
         assert captured["cwd"] is not None
         assert captured["cwd"] != os.getcwd()
+
+    def test_default_subprocess_overlays_extra_env_on_parent_env(self, monkeypatch):
+        import acpsec.trust_score.data.slither_runner as sr
+
+        captured: dict = {}
+
+        class _Completed:
+            returncode = 0
+            stdout = _slither_json([])
+            stderr = ""
+
+        def fake_run(cmd, capture_output, text, cwd=None, env=None):
+            captured["env"] = env
+            return _Completed()
+
+        monkeypatch.setenv("PATH_MARKER_FOR_TEST", "kept")
+        monkeypatch.setattr(sr.subprocess, "run", fake_run)
+        sr._default_subprocess_run(["slither"], {"ETHERSCAN_API_KEY": "MY_KEY"})
+        assert captured["env"]["ETHERSCAN_API_KEY"] == "MY_KEY"
+        assert captured["env"]["PATH_MARKER_FOR_TEST"] == "kept"

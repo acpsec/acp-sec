@@ -15,17 +15,21 @@ decision (``{accept, reason, target}``) and exits 0 for both accept and reject
 decision: it scans ``decision.target`` -- so the address accepted at REQUEST
 time is, by construction, the address scanned at TRANSACTION time.
 
-On scan failure it prints a JSON object with an ``error`` key and exits
-non-zero so the Node side can react. All human-readable logging goes to stderr
-to keep stdout pure JSON.
+On scan failure it prints ``{"error": "scan_failed"}`` -- a code only, because
+the Node side may forward stdout to the buyer -- and exits non-zero. The failure
+detail goes to stderr (local log) with URLs and the Basescan key redacted. All
+human-readable logging goes to stderr to keep stdout pure JSON.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
+
+from acpsec.redact import redact_secrets
 
 from .executor import ScanError, run_scan
 from .job_logic import DEFAULT_CHAIN, build_deliverable, evaluate_request
@@ -84,7 +88,9 @@ def main(argv: list[str] | None = None) -> int:
             no_slither=args.no_slither,
         )
     except ScanError as exc:
-        json.dump({"error": "scan_failed", "detail": str(exc)}, sys.stdout)
+        secrets = [os.environ.get("BASESCAN_API_KEY", "")]
+        print(f"acp-sec: scan failed: {redact_secrets(str(exc), secrets=secrets)}", file=sys.stderr)
+        json.dump({"error": "scan_failed"}, sys.stdout)
         return 1
 
     json.dump(build_deliverable(trust), sys.stdout)
